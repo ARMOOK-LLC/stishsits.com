@@ -71,6 +71,7 @@ function applePrivate(): string { return dirname(dataDir()); }
 function appleTeamId(): string { return appleCfg("STISH_APPLE_TEAM_ID", APPLE_TEAM_DEFAULT); }
 function appleKeyPem(string $fileKey, string $defName): ?string {
     $f = appleCfg($fileKey, applePrivate() . "/" . $defName);
+    if ($f !== "" && $f[0] !== "/") $f = applePrivate() . "/" . $f;
     if (!is_readable($f)) return null;
     $pem = (string)file_get_contents($f);
     return str_contains($pem, "PRIVATE KEY") ? $pem : null;
