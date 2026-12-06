@@ -1,0 +1,25 @@
+node_modules/
+android/app/build/
+android/.gradle/
+server/data/clips/*
+!server/data/clips/.gitkeep
+server/data/db.json
+.DS_Store
+
+# Release signing — never commit the keystore or its passwords
+android/keystore.properties
+*.jks
+*.keystore
+*.p12
+android/local.properties
+www/vendor/
+# iOS build output and signing — never commit
+ios/App/build/
+ios/App/DerivedData/
+ios/App/Pods/
+*.p8
+*.mobileprovision
+*.ipa
+*.xcarchive
+AuthKey_*
+*.pem

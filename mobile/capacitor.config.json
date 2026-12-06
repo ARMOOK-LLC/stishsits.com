@@ -1,0 +1,55 @@
+{
+  "appId": "com.armook.stishsits",
+  "appName": "StishSits",
+  "webDir": "www",
+  "backgroundColor": "#070712",
+  "appendUserAgent": "StishSitsApp/1.1.0",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": true,
+    "backgroundColor": "#070712"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1400,
+      "launchAutoHide": true,
+      "launchFadeOutDuration": 280,
+      "backgroundColor": "#070712",
+      "androidScaleType": "CENTER_CROP",
+      "showSpinner": false,
+      "iosSpinnerStyle": "small"
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#070712",
+      "overlaysWebView": false
+    },
+    "SocialLogin": {
+      "providers": {
+        "google": true,
+        "facebook": false,
+        "apple": true,
+        "twitter": false
+      },
+      "logLevel": 1
+    }
+  },
+  "server": {
+    "url": "https://stishsits.com/app/",
+    "androidScheme": "https",
+    "allowNavigation": [
+      "stishsits.com",
+      "www.stishsits.com"
+    ],
+    "errorPath": "offline.html"
+  },
+  "ios": {
+    "backgroundColor": "#070712",
+    "contentInset": "never",
+    "scheme": "StishSits",
+    "allowsLinkPreview": false,
+    "limitsNavigationsToAppBoundDomains": false,
+    "preferredContentMode": "mobile"
+  }
+}

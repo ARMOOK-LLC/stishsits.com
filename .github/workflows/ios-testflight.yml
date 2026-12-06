@@ -1,0 +1,192 @@
+# StishSits iPhone app -> TestFlight. ARMOOK LLC, Apple team FBHGHV44R4 (public id).
+#
+# Push to main (mobile/ changes): compile check only, no signing, no secrets used.
+# Actions > "iOS build -> TestFlight" > Run workflow: archive, sign, export an IPA (kept as a build artifact)
+# and upload it to App Store Connect / TestFlight.
+#
+# Secrets (Settings > Secrets and variables > Actions > Secrets). Never commit these.
+#   ASC_KEY_ID            App Store Connect API key id (10 chars)
+#   ASC_ISSUER_ID         App Store Connect issuer id (UUID)
+#   ASC_KEY_P8            base64 of AuthKey_<id>.p8   (role Admin, or App Manager when using manual signing below)
+#   Manual signing (recommended; set all three or none):
+#   IOS_DIST_P12          base64 of the ARMOOK "Apple Distribution" certificate + private key (.p12)
+#   IOS_DIST_P12_PASSWORD password of that .p12
+#   IOS_PROFILE           base64 of the "StishSits App Store" provisioning profile (.mobileprovision)
+#   Without the three manual-signing secrets the job uses automatic signing through the API key
+#   (-allowProvisioningUpdates), which needs an Admin key with access to cloud-managed certificates.
+# Variables (Settings > Secrets and variables > Actions > Variables; not secret):
+#   GOOGLE_IOS_CLIENT_ID  optional iOS OAuth client id (…apps.googleusercontent.com). When set, the build
+#                         turns on "Continue with Google" on iPhone. Sign in with Apple is always on.
+#
+# This repo is public, so standard macOS runner minutes are free. There is no pull_request trigger, so
+# forks can never run a job that sees the secrets.
+name: iOS build -> TestFlight
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/ios/**"
+      - "mobile/package.json"
+      - "mobile/package-lock.json"
+      - "mobile/capacitor.config.json"
+      - ".github/workflows/ios-testflight.yml"
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Sign and upload to TestFlight (false = compile check only)
+        type: boolean
+        default: true
+      marketing_version:
+        description: Version shown in the App Store (CFBundleShortVersionString)
+        type: string
+        default: "1.1.0"
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      UPLOAD: ${{ github.event_name == 'workflow_dispatch' && inputs.upload }}
+      MARKETING_VERSION: ${{ inputs.marketing_version || '1.1.0' }}
+      BUILD_NUMBER: ${{ github.run_number }}
+      TEAM_ID: FBHGHV44R4
+      BUNDLE_ID: com.armook.stishsits
+      PROFILE_NAME: StishSits App Store
+      KEY_PATH: ${{ github.workspace }}/../AuthKey.p8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Select Xcode 26 or later (App Store Connect requires the iOS 26 SDK)
+        run: |
+          if ls -d /Applications/Xcode_2[6-9]*.app >/dev/null 2>&1; then
+            sudo xcode-select -s "$(ls -d /Applications/Xcode_2[6-9]*.app | sort -V | tail -1)"
+          fi
+          xcodebuild -version
+      - name: Install and Capacitor sync (iOS)
+        run: npm ci && npx cap sync ios
+      - name: Google sign-in on iPhone (only when GOOGLE_IOS_CLIENT_ID is set)
+        env:
+          GID: ${{ vars.GOOGLE_IOS_CLIENT_ID }}
+        run: |
+          if [ -z "$GID" ]; then echo "No GOOGLE_IOS_CLIENT_ID: iPhone shows Sign in with Apple and email codes."; exit 0; fi
+          case "$GID" in *.apps.googleusercontent.com) ;; *) echo "GOOGLE_IOS_CLIENT_ID looks wrong"; exit 1;; esac
+          SCHEME="com.googleusercontent.apps.${GID%.apps.googleusercontent.com}"
+          P=ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :GIDClientID string $GID" "$P"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$P" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" "$P"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$P"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string $SCHEME" "$P"
+          echo "Google sign-in enabled for this build."
+      - name: Reset SwiftPM artifact cache
+        run: rm -rf "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
+      - name: Compile check (no signing)
+        if: env.UPLOAD != 'true'
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$MARKETING_VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" build
+      - name: App Store Connect API key
+        if: env.UPLOAD == 'true'
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          [ -n "$ASC_KEY_P8" ] || { echo "Missing secret ASC_KEY_P8"; exit 1; }
+          umask 077
+          printf '%s' "$ASC_KEY_P8" | base64 --decode > "$KEY_PATH"
+      - name: Install distribution certificate and profile (manual signing)
+        id: manual
+        if: env.UPLOAD == 'true'
+        env:
+          IOS_DIST_P12: ${{ secrets.IOS_DIST_P12 }}
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          IOS_PROFILE: ${{ secrets.IOS_PROFILE }}
+        run: |
+          set -euo pipefail
+          if [ -z "$IOS_DIST_P12" ] || [ -z "$IOS_PROFILE" ]; then echo "mode=auto" >> "$GITHUB_OUTPUT"; echo "No manual signing secrets: using automatic signing via the API key."; exit 0; fi
+          umask 077
+          KC="$RUNNER_TEMP/app-signing.keychain-db"; KCP=$(openssl rand -base64 24)
+          security create-keychain -p "$KCP" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KCP" "$KC"
+          printf '%s' "$IOS_DIST_P12" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          security import "$RUNNER_TEMP/dist.p12" -k "$KC" -P "$IOS_DIST_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/xcodebuild
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KCP" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" login.keychain
+          rm -f "$RUNNER_TEMP/dist.p12"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          printf '%s' "$IOS_PROFILE" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
+          security cms -D -i "$RUNNER_TEMP/profile.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$RUNNER_TEMP/profile.plist")
+          NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$RUNNER_TEMP/profile.plist")
+          cp "$RUNNER_TEMP/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$UUID.mobileprovision"
+          echo "mode=manual" >> "$GITHUB_OUTPUT"
+          echo "profile=$NAME" >> "$GITHUB_OUTPUT"
+      - name: Archive
+        if: env.UPLOAD == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          MODE: ${{ steps.manual.outputs.mode }}
+          PROFILE: ${{ steps.manual.outputs.profile }}
+        run: |
+          set -euo pipefail
+          COMMON=(-project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS'
+            -archivePath "$RUNNER_TEMP/StishSits.xcarchive" -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages"
+            DEVELOPMENT_TEAM="$TEAM_ID" MARKETING_VERSION="$MARKETING_VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER")
+          if [ "$MODE" = "manual" ]; then
+            xcodebuild "${COMMON[@]}" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$PROFILE" archive
+          else
+            xcodebuild "${COMMON[@]}" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates \
+              -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" -authenticationKeyPath "$KEY_PATH" archive
+          fi
+      - name: Export IPA and upload to TestFlight
+        if: env.UPLOAD == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          MODE: ${{ steps.manual.outputs.mode }}
+          PROFILE: ${{ steps.manual.outputs.profile }}
+        run: |
+          set -euo pipefail
+          write_plist() { # $1 = export|upload
+            if [ "$MODE" = "manual" ]; then
+              SIGN="<key>signingStyle</key><string>manual</string><key>signingCertificate</key><string>Apple Distribution</string><key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$PROFILE</string></dict>"
+            else
+              SIGN="<key>signingStyle</key><string>automatic</string>"
+            fi
+            cat > "$RUNNER_TEMP/export-$1.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict><key>method</key><string>app-store-connect</string><key>destination</key><string>$1</string>
+          <key>teamID</key><string>$TEAM_ID</string><key>uploadSymbols</key><true/><key>manageAppVersionAndBuildNumber</key><false/>$SIGN</dict></plist>
+          PLIST
+          }
+          AUTH=(-allowProvisioningUpdates -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" -authenticationKeyPath "$KEY_PATH")
+          write_plist export
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/StishSits.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export-export.plist" -exportPath "$RUNNER_TEMP/ipa" "${AUTH[@]}"
+          write_plist upload
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/StishSits.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export-upload.plist" -exportPath "$RUNNER_TEMP/upload" "${AUTH[@]}"
+          echo "Uploaded StishSits $MARKETING_VERSION ($BUILD_NUMBER). It shows in TestFlight after Apple finishes processing (usually 5-30 minutes)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the IPA
+        if: env.UPLOAD == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: StishSits-${{ env.MARKETING_VERSION }}-${{ env.BUILD_NUMBER }}-ipa
+          path: ${{ runner.temp }}/ipa/*.ipa
+          retention-days: 30
+      - name: Remove key and signing files
+        if: always()
+        run: |
+          rm -f "$KEY_PATH" "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/profile.plist"
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" 2>/dev/null || true

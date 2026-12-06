@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>StishSits face pipeline test</title>
+</head>
+<body>
+  <h1>Face pipeline test</h1>
+  <p id="out">running…</p>
+  <canvas id="c" style="max-width:320px;border:1px solid #333"></canvas>
+  <script type="module">
+    import { loadLandmarker, landmarksFromResult, patchWasmStreaming, assetUrl } from "../www/js/sit-engine.js";
+    const out = document.getElementById("out");
+    const log = (m) => { out.textContent = m; console.log(m); };
+    const report = { wasmPatch: false, module: false, landmarker: false, faces: 0, box: null, error: null };
+    try {
+      patchWasmStreaming();
+      report.wasmPatch = !!WebAssembly.__stishPatch;
+      const img = new Image();
+      img.src = "/test-face.jpg";
+      await img.decode();
+      const c = document.getElementById("c");
+      const maxW = 640;
+      const w = Math.min(img.naturalWidth, maxW);
+      const h = Math.round(w * (img.naturalHeight / img.naturalWidth));
+      c.width = w; c.height = h;
+      c.getContext("2d").drawImage(img, 0, 0, w, h);
+      const lm = await loadLandmarker();
+      report.module = true;
+      report.landmarker = !!lm;
+      const r = lm.detectForVideo(c, 1);
+      const face = landmarksFromResult(r);
+      report.faces = (r.faceLandmarks || []).length;
+      report.box = face ? { x: +face.x.toFixed(3), y: +face.y.toFixed(3), w: +face.w.toFixed(3), h: +face.h.toFixed(3) } : null;
+      report.assetWasm = assetUrl("vendor/tasks-vision/wasm/");
+      log(JSON.stringify(report, null, 2));
+    } catch (e) {
+      report.error = String(e && e.message || e);
+      log(JSON.stringify(report, null, 2));
+    }
+    window.__FACE_TEST__ = report;
+  </script>
+</body>
+</html>

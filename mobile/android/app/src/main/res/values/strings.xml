@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">StishSits</string>
+    <string name="title_activity_main">StishSits</string>
+    <string name="package_name">com.armook.stishsits</string>
+    <string name="custom_url_scheme">com.armook.stishsits</string>
+</resources>
