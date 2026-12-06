@@ -148,8 +148,9 @@ jobs:
           if [ "$MODE" = "manual" ]; then
             xcodebuild "${COMMON[@]}" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$PROFILE" archive
           else
-            xcodebuild "${COMMON[@]}" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates \
-              -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" -authenticationKeyPath "$KEY_PATH" archive
+            # Automatic signing: archive unsigned (a team with no registered devices has no Development profile to
+            # sign with), then let the export step sign for App Store distribution with cloud-managed certs.
+            xcodebuild "${COMMON[@]}" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive
           fi
       - name: Export IPA and upload to TestFlight
         if: env.UPLOAD == 'true'
