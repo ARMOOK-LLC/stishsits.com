@@ -237,7 +237,7 @@ After step 4's key is in GitHub secrets:
 ```
 STISH_APPLE_KEY_ID=<IAP key id>
 STISH_APPLE_ISSUER_ID=<issuer id>
-STISH_APPLE_KEY_FILE=stishsits-apple.p8
+STISH_APPLE_KEY_FILE=stishsits-apple.p8   # relative to ~/private_html
 STISH_APPLE_APP_ID=<numeric Apple ID from step 3>
 STISH_APPLE_TEAM_ID=FBHGHV44R4
 STISH_APPLE_SALES=1
